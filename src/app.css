@@ -42,7 +42,7 @@
 	--glass-blur: blur(24px) saturate(180%);
 
 	/* Typography */
-	--font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+	--font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
 	--font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 
 	/* Motion */

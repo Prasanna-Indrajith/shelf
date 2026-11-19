@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# SvelteKit build artifacts
+.svelte-kit/
+build/
+.vercel/
+.netlify/
+.output/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# PocketBase local data
+pb_data/
+
+# Untracked reference folder
+untrack/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

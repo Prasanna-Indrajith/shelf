@@ -10,6 +10,7 @@ services:
       - ./pb_migrations:/pb_migrations:ro
 
   shelf-web:
+    image: localhost/shelf-web:latest
     build: .
     restart: unless-stopped
     environment:

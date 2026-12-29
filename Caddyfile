@@ -15,7 +15,10 @@
 	respond @pb_admin 403
 
 	handle_path /pb/* {
-		reverse_proxy pocketbase:8090
+		reverse_proxy pocketbase:8090 {
+			# Strip Caddy's Basic Auth header so PocketBase doesn't reject it as an invalid JWT
+			header_up -Authorization
+		}
 	}
 
 	handle {

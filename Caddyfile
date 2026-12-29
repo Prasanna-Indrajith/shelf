@@ -1,0 +1,24 @@
+:80 {
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	basic_auth {
+		{$CADDY_AUTH_USER} {$CADDY_AUTH_HASH}
+	}
+
+	# Block PocketBase Admin UI through the web proxy (use SSH tunnel to 127.0.0.1:8090)
+	@pb_admin path /pb/_ /pb/_/*
+	respond @pb_admin 403
+
+	handle_path /pb/* {
+		reverse_proxy pocketbase:8090
+	}
+
+	handle {
+		reverse_proxy shelf-web:3000
+	}
+}

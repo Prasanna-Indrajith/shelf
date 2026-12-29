@@ -81,7 +81,7 @@
 
 <aside
 	aria-label="Primary navigation"
-	class="hig-sidebar fixed inset-y-0 left-0 z-50 flex flex-col shrink-0 md:sticky md:top-0 md:h-screen md:z-30 {mobileOpen
+	class="hig-sidebar fixed inset-y-0 left-0 z-50 flex flex-col shrink-0 md:sticky md:top-0 md:self-start md:h-screen md:z-30 {mobileOpen
 		? 'translate-x-0 w-[264px]'
 		: '-translate-x-full md:translate-x-0'} {desktopOpen
 		? 'md:w-[252px] md:opacity-100'

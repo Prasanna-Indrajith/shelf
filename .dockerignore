@@ -1,0 +1,13 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+node_modules
+.svelte-kit
+build
+pb_data
+untrack
+.agents
+*.log
+.DS_Store

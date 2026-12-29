@@ -3,18 +3,32 @@ services:
     image: ghcr.io/muchobien/pocketbase:latest
     restart: unless-stopped
     ports:
-      - "8090:8090"
+      # Localhost-only: access PocketBase Admin (/_/) via SSH tunnel
+      - "127.0.0.1:8090:8090"
     volumes:
       - ./pb_data:/pb_data
-      - ./pb_migrations:/pb_migrations
+      - ./pb_migrations:/pb_migrations:ro
 
   shelf-web:
     build: .
     restart: unless-stopped
-    ports:
-      - "3000:3000"
     environment:
-      - PUBLIC_PB_URL=http://localhost:8090
-      - ORIGIN=http://localhost:3000
+      - PUBLIC_PB_URL=${PUBLIC_PB_URL:-/pb}
+      - ORIGIN=${ORIGIN:-http://localhost:8080}
+      - XFF_DEPTH=1
     depends_on:
+      - pocketbase
+
+  caddy:
+    image: docker.io/library/caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      # Bind to 127.0.0.1 locally or your Tailscale IP (BIND_HOST=100.x.y.z) on the VPS
+      - "${BIND_HOST:-127.0.0.1}:${APP_PORT:-8080}:80"
+    env_file:
+      - .env
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - shelf-web
       - pocketbase

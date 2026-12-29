@@ -65,6 +65,24 @@ export function normalizeTags(tags: unknown): string[] {
 		.filter((t, idx, arr) => t.length > 0 && arr.indexOf(t) === idx);
 }
 
+export function sanitizeHttpUrl(rawUrl: string): string {
+	try {
+		const parsed = new URL(rawUrl.trim());
+		if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+			return parsed.href;
+		}
+		return '';
+	} catch {
+		return '';
+	}
+}
+
+export function sanitizeHexColor(rawColor: string | undefined, fallback = '#007aff'): string {
+	if (!rawColor) return fallback;
+	const trimmed = rawColor.trim();
+	return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : fallback;
+}
+
 export function extractHostname(rawUrl: string): string {
 	try {
 		return new URL(rawUrl).hostname.replace(/^www\./, '');
@@ -74,16 +92,20 @@ export function extractHostname(rawUrl: string): string {
 }
 
 export async function listCollections(): Promise<CollectionRecord[]> {
-	return await pb.collection('collections').getFullList<CollectionRecord>({
+	const records = await pb.collection('collections').getFullList<CollectionRecord>({
 		sort: 'name'
 	});
+	return records.map((c) => ({
+		...c,
+		color: sanitizeHexColor(c.color)
+	}));
 }
 
 export async function createCollection(data: CollectionInput): Promise<CollectionRecord> {
 	return await pb.collection('collections').create<CollectionRecord>({
 		name: data.name.trim(),
 		icon: data.icon || 'folder',
-		color: data.color || '#007aff'
+		color: sanitizeHexColor(data.color)
 	});
 }
 
@@ -91,7 +113,11 @@ export async function updateCollection(
 	id: string,
 	data: Partial<CollectionInput>
 ): Promise<CollectionRecord> {
-	return await pb.collection('collections').update<CollectionRecord>(id, data);
+	const payload: Partial<CollectionInput> = { ...data };
+	if (payload.color !== undefined) {
+		payload.color = sanitizeHexColor(payload.color);
+	}
+	return await pb.collection('collections').update<CollectionRecord>(id, payload);
 }
 
 export async function deleteCollection(id: string): Promise<boolean> {
@@ -104,26 +130,34 @@ export async function listBookmarks(): Promise<BookmarkRecord[]> {
 	});
 	return records.map((r) => ({
 		...r,
+		url: sanitizeHttpUrl(r.url) || '#',
 		tags: normalizeTags(r.tags),
 		description: r.description || '',
-		favicon: r.favicon || '',
+		favicon: r.favicon ? sanitizeHttpUrl(r.favicon) : '',
 		collection: r.collection || '',
 		is_favorite: Boolean(r.is_favorite)
 	}));
 }
 
 export async function createBookmark(data: BookmarkInput): Promise<BookmarkRecord> {
+	const safeUrl = sanitizeHttpUrl(data.url);
+	if (!safeUrl) {
+		throw new Error('Only http and https URLs are allowed.');
+	}
+	const safeFavicon = data.favicon ? sanitizeHttpUrl(data.favicon) : '';
 	const record = await pb.collection('bookmarks').create<BookmarkRecord>({
-		url: data.url.trim(),
+		url: safeUrl,
 		title: data.title.trim(),
 		description: (data.description || '').trim(),
-		favicon: (data.favicon || '').trim(),
+		favicon: safeFavicon,
 		collection: data.collection || '',
 		tags: normalizeTags(data.tags),
 		is_favorite: Boolean(data.is_favorite)
 	});
 	return {
 		...record,
+		url: sanitizeHttpUrl(record.url) || '#',
+		favicon: record.favicon ? sanitizeHttpUrl(record.favicon) : '',
 		tags: normalizeTags(record.tags)
 	};
 }
@@ -133,10 +167,16 @@ export async function updateBookmark(
 	data: Partial<BookmarkInput>
 ): Promise<BookmarkRecord> {
 	const payload: Record<string, unknown> = {};
-	if (data.url !== undefined) payload.url = data.url.trim();
+	if (data.url !== undefined) {
+		const safeUrl = sanitizeHttpUrl(data.url);
+		if (!safeUrl) {
+			throw new Error('Only http and https URLs are allowed.');
+		}
+		payload.url = safeUrl;
+	}
 	if (data.title !== undefined) payload.title = data.title.trim();
 	if (data.description !== undefined) payload.description = data.description.trim();
-	if (data.favicon !== undefined) payload.favicon = data.favicon.trim();
+	if (data.favicon !== undefined) payload.favicon = data.favicon ? sanitizeHttpUrl(data.favicon) : '';
 	if (data.collection !== undefined) payload.collection = data.collection;
 	if (data.tags !== undefined) payload.tags = normalizeTags(data.tags);
 	if (data.is_favorite !== undefined) payload.is_favorite = Boolean(data.is_favorite);
@@ -144,6 +184,8 @@ export async function updateBookmark(
 	const record = await pb.collection('bookmarks').update<BookmarkRecord>(id, payload);
 	return {
 		...record,
+		url: sanitizeHttpUrl(record.url) || '#',
+		favicon: record.favicon ? sanitizeHttpUrl(record.favicon) : '',
 		tags: normalizeTags(record.tags)
 	};
 }

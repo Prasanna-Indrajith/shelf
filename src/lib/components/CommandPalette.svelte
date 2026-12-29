@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { extractHostname, type BookmarkRecord } from '$lib/pb';
+	import { extractHostname, sanitizeHttpUrl, type BookmarkRecord } from '$lib/pb';
 	import { CornerDownLeft, ExternalLink, Search, Star } from 'lucide-svelte';
 
 	interface Props {
@@ -41,7 +41,10 @@
 	});
 
 	function openBookmark(bookmark: BookmarkRecord) {
-		window.open(bookmark.url, '_blank', 'noopener,noreferrer');
+		const safeUrl = sanitizeHttpUrl(bookmark.url);
+		if (safeUrl) {
+			window.open(safeUrl, '_blank', 'noopener,noreferrer');
+		}
 		onClose();
 	}
 

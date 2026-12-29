@@ -1,5 +1,11 @@
 <script lang="ts">
-	import { extractHostname, type BookmarkRecord, type CollectionRecord } from '$lib/pb';
+	import {
+		extractHostname,
+		sanitizeHexColor,
+		sanitizeHttpUrl,
+		type BookmarkRecord,
+		type CollectionRecord
+	} from '$lib/pb';
 	import { Copy, ExternalLink, Pencil, Star, Trash2 } from 'lucide-svelte';
 
 	interface Props {
@@ -23,6 +29,8 @@
 	}: Props = $props();
 
 	let imgError = $state(false);
+	const safeUrl = $derived(sanitizeHttpUrl(bookmark.url) || '#');
+	const safeColor = $derived(sanitizeHexColor(collection?.color));
 	const hostname = $derived(extractHostname(bookmark.url));
 	const initial = $derived((bookmark.title || hostname || '?').charAt(0).toUpperCase());
 </script>
@@ -31,7 +39,7 @@
 	<!-- Top: Favicon + Title + Favorite Star -->
 	<div class="flex items-start justify-between gap-3">
 		<a
-			href={bookmark.url}
+			href={safeUrl}
 			target="_blank"
 			rel="noopener noreferrer"
 			class="flex items-start gap-3 min-w-0 flex-1 group/link"
@@ -112,11 +120,11 @@
 			{#if collection}
 				<span
 					class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium truncate max-w-[120px]"
-					style="background-color: color-mix(in srgb, {collection.color || '#007aff'} 14%, transparent); color: {collection.color || '#007aff'};"
+					style="background-color: color-mix(in srgb, {safeColor} 14%, transparent); color: {safeColor};"
 				>
 					<span
 						class="w-1.5 h-1.5 rounded-full shrink-0"
-						style="background-color: {collection.color || '#007aff'};"
+						style="background-color: {safeColor};"
 					></span>
 					<span class="truncate">{collection.name}</span>
 				</span>

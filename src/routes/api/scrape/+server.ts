@@ -4,6 +4,37 @@ import * as cheerio from 'cheerio';
 import { lookup } from 'node:dns/promises';
 import net from 'node:net';
 
+const MAX_REDIRECTS = 3;
+const MAX_BODY_BYTES = 1_000_000; // 1 MB hard cap
+const FETCH_TIMEOUT_MS = 5_000;
+
+// Simple sliding-window per-IP rate limiter
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 15;
+const rateLimitMap = new Map<string, number[]>();
+
+function isRateLimited(clientKey: string): boolean {
+	const now = Date.now();
+	const cutoff = now - RATE_LIMIT_WINDOW_MS;
+	const recent = (rateLimitMap.get(clientKey) || []).filter((ts) => ts > cutoff);
+	if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
+		rateLimitMap.set(clientKey, recent);
+		return true;
+	}
+	recent.push(now);
+	rateLimitMap.set(clientKey, recent);
+
+	// Prevent unbounded map growth
+	if (rateLimitMap.size > 1000) {
+		for (const [key, timestamps] of rateLimitMap.entries()) {
+			if (!timestamps.some((ts) => ts > cutoff)) {
+				rateLimitMap.delete(key);
+			}
+		}
+	}
+	return false;
+}
+
 function isPrivateIp(ip: string): boolean {
 	if (net.isIPv4(ip)) {
 		const parts = ip.split('.').map(Number);
@@ -12,7 +43,7 @@ function isPrivateIp(ip: string): boolean {
 		if (a === 169 && b === 254) return true;
 		if (a === 172 && b >= 16 && b <= 31) return true;
 		if (a === 192 && b === 168) return true;
-		if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+		if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Tailscale
 		if (a >= 224) return true; // Multicast / reserved
 		return false;
 	}
@@ -21,7 +52,12 @@ function isPrivateIp(ip: string): boolean {
 		const normalized = ip.toLowerCase();
 		if (normalized === '::1' || normalized === '::') return true;
 		if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // ULA
-		if (normalized.startsWith('fe8') || normalized.startsWith('fe9') || normalized.startsWith('fea') || normalized.startsWith('feb')) {
+		if (
+			normalized.startsWith('fe8') ||
+			normalized.startsWith('fe9') ||
+			normalized.startsWith('fea') ||
+			normalized.startsWith('feb')
+		) {
 			return true; // Link-local
 		}
 		if (normalized.startsWith('::ffff:')) {
@@ -45,7 +81,7 @@ async function assertSafeUrl(rawUrl: string): Promise<URL> {
 		throw new Error('Only http and https URLs are allowed.');
 	}
 
-	const hostname = parsed.hostname.toLowerCase();
+	const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
 	if (
 		hostname === 'localhost' ||
 		hostname.endsWith('.localhost') ||
@@ -75,6 +111,67 @@ async function assertSafeUrl(rawUrl: string): Promise<URL> {
 	return parsed;
 }
 
+async function safeFetchWithRedirects(startUrl: URL): Promise<{ response: Response; finalUrl: URL }> {
+	let currentUrl = startUrl;
+
+	for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+		const response = await fetch(currentUrl.href, {
+			method: 'GET',
+			redirect: 'manual',
+			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+			headers: {
+				'User-Agent':
+					'Mozilla/5.0 (compatible; ShelfBot/1.0; +https://github.com/shelf-url-store)',
+				Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+				'Accept-Language': 'en-US,en;q=0.9'
+			}
+		});
+
+		if (response.status >= 300 && response.status < 400) {
+			const location = response.headers.get('location');
+			await response.body?.cancel();
+			if (!location || hop === MAX_REDIRECTS) {
+				throw new Error('Too many redirects.');
+			}
+			const nextHref = new URL(location, currentUrl).href;
+			currentUrl = await assertSafeUrl(nextHref);
+			continue;
+		}
+
+		return { response, finalUrl: currentUrl };
+	}
+
+	throw new Error('Too many redirects.');
+}
+
+async function readBodyCapped(response: Response, maxBytes: number): Promise<string> {
+	if (!response.body) return '';
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder('utf-8', { fatal: false });
+	let totalBytes = 0;
+	let result = '';
+
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done || !value) break;
+			totalBytes += value.byteLength;
+			if (totalBytes > maxBytes) {
+				const overflow = totalBytes - maxBytes;
+				const slice = value.subarray(0, Math.max(0, value.byteLength - overflow));
+				result += decoder.decode(slice, { stream: false });
+				await reader.cancel();
+				break;
+			}
+			result += decoder.decode(value, { stream: true });
+		}
+	} finally {
+		reader.releaseLock();
+	}
+
+	return result;
+}
+
 function resolveFavicon(href: string | undefined, baseUrl: URL): string | null {
 	if (!href || !href.trim()) return null;
 	try {
@@ -88,7 +185,12 @@ function resolveFavicon(href: string | undefined, baseUrl: URL): string | null {
 	}
 }
 
-export const POST: RequestHandler = async ({ request }) => {
+export const POST: RequestHandler = async ({ request, getClientAddress }) => {
+	const clientIp = getClientAddress();
+	if (isRateLimited(clientIp)) {
+		return json({ error: 'Too many requests. Please slow down.' }, { status: 429 });
+	}
+
 	let body: { url?: string };
 	try {
 		body = await request.json();
@@ -113,33 +215,20 @@ export const POST: RequestHandler = async ({ request }) => {
 	const fallbackFavicon = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(parsedUrl.hostname)}&sz=64`;
 
 	try {
-		const response = await fetch(parsedUrl.href, {
-			method: 'GET',
-			redirect: 'follow',
-			signal: AbortSignal.timeout(5000),
-			headers: {
-				'User-Agent':
-					'Mozilla/5.0 (compatible; ShelfBot/1.0; +https://github.com/shelf-url-store)',
-				Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-				'Accept-Language': 'en-US,en;q=0.9'
-			}
-		});
+		const { response, finalUrl } = await safeFetchWithRedirects(parsedUrl);
 
 		if (!response.ok) {
+			await response.body?.cancel();
 			return json({
 				title: hostname,
 				description: '',
 				favicon: fallbackFavicon
 			});
-		}
-
-		// Re-check final redirected URL against SSRF
-		if (response.url) {
-			await assertSafeUrl(response.url);
 		}
 
 		const contentType = response.headers.get('content-type') || '';
 		if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
+			await response.body?.cancel();
 			return json({
 				title: hostname,
 				description: '',
@@ -147,10 +236,9 @@ export const POST: RequestHandler = async ({ request }) => {
 			});
 		}
 
-		// Cap HTML read size to 1MB to stay ultra-light
-		const html = (await response.text()).slice(0, 1_000_000);
+		// Stream-read HTML with hard 1MB byte cap to prevent memory DoS
+		const html = await readBodyCapped(response, MAX_BODY_BYTES);
 		const $ = cheerio.load(html);
-		const finalUrl = response.url ? new URL(response.url) : parsedUrl;
 
 		const ogTitle = $('meta[property="og:title"]').attr('content')?.trim();
 		const twitterTitle = $('meta[name="twitter:title"]').attr('content')?.trim();
